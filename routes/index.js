@@ -15,6 +15,7 @@ var validator = require('validator');
 var fileType = require('file-type');
 var AdmZip = require('adm-zip');
 var fs = require('fs');
+var path = require('path');
 
 // prototype-pollution
 var _ = require('lodash');
@@ -234,6 +235,16 @@ exports.current_user = function (req, res, next) {
   next();
 };
 
+var momentLocaleDir = path.join(path.dirname(require.resolve('moment')), 'locale');
+var bundledMomentLocales = fs.readdirSync(momentLocaleDir)
+  .filter(function (file) { return path.extname(file) === '.js'; })
+  .map(function (file) { return path.basename(file, '.js'); });
+
+function isKnownMomentLocale(locale) {
+  return moment.locales().indexOf(locale) !== -1 ||
+    bundledMomentLocales.indexOf(locale) !== -1;
+}
+
 function isBlank(str) {
   return (!str || /^\s*$/.test(str));
 }
@@ -253,8 +264,19 @@ exports.import = function (req, res, next) {
   }
   if (importedFileType["mime"] === zipFileExt["mime"]) {
     var zip = AdmZip(importFile.data);
-    var extracted_path = "/tmp/extracted_files";
-    zip.extractAllTo(extracted_path, true);
+    var extracted_path = path.resolve("/tmp/extracted_files");
+    var entries = zip.getEntries();
+    var unsafeEntry = entries.find(function (entry) {
+      var target = path.resolve(extracted_path, entry.entryName.toString());
+      return target.indexOf(extracted_path + path.sep) !== 0;
+    });
+    if (unsafeEntry) {
+      res.status(400).send('Invalid zip entry path.');
+      return;
+    }
+    entries.forEach(function (entry) {
+      zip.extractEntryTo(entry, extracted_path, true, true);
+    });
     data = "No backup.txt file found";
     fs.readFile('backup.txt', 'ascii', function (err, data) {
       if (!err) {
@@ -274,7 +296,8 @@ exports.import = function (req, res, next) {
     var format = parts[3];
     var item = what;
     if (!isBlank(what)) {
-      if (!isBlank(when) && !isBlank(locale) && !isBlank(format)) {
+      if (!isBlank(when) && !isBlank(locale) && !isBlank(format) &&
+          isKnownMomentLocale(locale)) {
         console.log('setting locale ' + parts[1]);
         moment.locale(locale);
         var d = moment(when);
